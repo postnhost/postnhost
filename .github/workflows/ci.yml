@@ -38,7 +38,54 @@ jobs:
       - name: Lint code for consistent style
         run: bin/rubocop -f github
 
+  assets:
+    name: Build engine assets
+    runs-on: ubuntu-latest
+    env:
+      BUNDLE_GEMFILE: gemfiles/rails_8_1.gemfile
+      RAILS_ENV: test
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+
+      - name: Install JavaScript dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvips42
+
+      - name: Build assets
+        run: |
+          yarn build
+          yarn build:css
+
+      - name: Upload built assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-assets
+          path: |
+            app/assets/builds/postnhost/application.css
+            app/assets/builds/postnhost/application.js
+          if-no-files-found: error
+          overwrite: true
+
   rspec:
+    needs: assets
+    if: ${{ !cancelled() }}
     name: Engine Tests (Ruby ${{ matrix.ruby }}, Rails ${{ matrix.rails }})
     runs-on: ubuntu-latest
     strategy:
@@ -51,6 +98,10 @@ jobs:
       RAILS_ENV: test
       COVERAGE: ${{ matrix.ruby == '3.4' && matrix.rails == '8_1' && '1' || '' }}
     steps:
+      - name: Require a successful asset build
+        if: needs.assets.result != 'success'
+        run: exit 1
+
       - name: Checkout code
         uses: actions/checkout@v5
 
@@ -60,24 +111,16 @@ jobs:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: yarn
-
-      - name: Install JavaScript dependencies
-        run: yarn install --frozen-lockfile
-
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libvips42
 
-      - name: Build assets
-        run: |
-          yarn build
-          yarn build:css
+      - name: Download built assets
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-assets
+          path: app/assets/builds/postnhost
 
       - name: Prepare test database
         run: bundle exec rake prepare_test_db
@@ -86,6 +129,8 @@ jobs:
         run: bundle exec rspec --exclude-pattern "spec/system/**/*_spec.rb"
 
   system:
+    needs: assets
+    if: ${{ !cancelled() }}
     name: Engine System Specs (Ruby ${{ matrix.ruby }}, Rails ${{ matrix.rails }})
     runs-on: ubuntu-latest
     strategy:
@@ -97,6 +142,10 @@ jobs:
       BUNDLE_GEMFILE: gemfiles/rails_${{ matrix.rails }}.gemfile
       RAILS_ENV: test
     steps:
+      - name: Require a successful asset build
+        if: needs.assets.result != 'success'
+        run: exit 1
+
       - name: Checkout code
         uses: actions/checkout@v5
 
@@ -106,24 +155,16 @@ jobs:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: yarn
-
-      - name: Install JavaScript dependencies
-        run: yarn install --frozen-lockfile
-
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libvips42
 
-      - name: Build assets
-        run: |
-          yarn build
-          yarn build:css
+      - name: Download built assets
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-assets
+          path: app/assets/builds/postnhost
 
       - name: Set up Chrome
         uses: browser-actions/setup-chrome@v1
